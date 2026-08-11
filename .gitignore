@@ -1,0 +1,56 @@
+# =========================
+# Python
+# =========================
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# =========================
+# Python tools / local files
+# =========================
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# =========================
+# OS / Editor files
+# =========================
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# =========================
+# Local configuration
+# =========================
+
+*.log
+
+# =========================
+# Model artifacts
+# =========================
+
+# Uncomment this if model files should NOT be committed
+# *.pkl
+
+# =========================
+# Temporary files
+# =========================
+
+*.tmp
+*.temp
+
+# =========================
+# SmartIDE
+# =========================
+
+.si.json
