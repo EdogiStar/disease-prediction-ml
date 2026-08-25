@@ -10,17 +10,31 @@ import joblib
 
 MODEL_PATH = "model/disease_model.pkl"
 
+# Minimum number of symptoms required
+MIN_SYMPTOMS = 3
+
+# Minimum model confidence for a strong prediction
+CONFIDENCE_THRESHOLD = 40.0
+
 
 # ==========================================
 # 2. Load trained model
 # ==========================================
 
 try:
+
     model = joblib.load(MODEL_PATH)
-    print("Disease prediction model loaded successfully! ✅")
+
+    print(
+        "Random Forest model loaded successfully! ✅"
+    )
 
 except Exception as error:
-    print(f"Failed to load model: {error}")
+
+    print(
+        f"Failed to load model: {error}"
+    )
+
     model = None
 
 
@@ -29,12 +43,12 @@ except Exception as error:
 # ==========================================
 
 app = FastAPI(
-    title="Disease Prediction API",
+    title="MediPredict Disease Prediction API",
     description=(
-        "Machine Learning API for predicting diseases "
-        "based on provided symptoms."
+        "Machine Learning API for predicting "
+        "possible diseases based on symptoms."
     ),
-    version="1.0.0"
+    version="2.0.0"
 )
 
 
@@ -43,6 +57,7 @@ app = FastAPI(
 # ==========================================
 
 class PredictionRequest(BaseModel):
+
     symptoms: list[str] = Field(
         ...,
         min_length=1,
@@ -70,16 +85,20 @@ def clean_column_name(column: str) -> str:
 
 def get_model_symptoms() -> list[str]:
     """
-    Return the symptoms/features expected by the model.
+    Return the symptoms/features expected
+    by the trained model.
     """
 
     if model is None:
+
         raise HTTPException(
             status_code=503,
             detail="Prediction model is not available."
         )
 
-    return list(model.feature_names_in_)
+    return list(
+        model.feature_names_in_
+    )
 
 
 # ==========================================
@@ -88,10 +107,12 @@ def get_model_symptoms() -> list[str]:
 
 @app.get("/")
 def root():
+
     return {
         "success": True,
-        "message": "Disease Prediction API is running! 🚀",
-        "status": "online"
+        "message": "MediPredict Disease Prediction API is running! 🚀",
+        "status": "online",
+        "model": "Random Forest"
     }
 
 
@@ -103,6 +124,7 @@ def root():
 def health_check():
 
     if model is None:
+
         return {
             "success": False,
             "status": "unhealthy",
@@ -112,7 +134,8 @@ def health_check():
     return {
         "success": True,
         "status": "healthy",
-        "model": "loaded"
+        "model": "Random Forest",
+        "model_loaded": True
     }
 
 
@@ -137,12 +160,31 @@ def get_symptoms():
 # ==========================================
 
 @app.post("/predict")
-def predict_disease(request: PredictionRequest):
-
-    symptoms = get_model_symptoms()
+def predict_disease(
+    request: PredictionRequest
+):
 
     # --------------------------------------
-    # Clean and normalize symptoms
+    # Check model
+    # --------------------------------------
+
+    if model is None:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Prediction model is not available."
+        )
+
+
+    # --------------------------------------
+    # Get model symptoms
+    # --------------------------------------
+
+    model_symptoms = get_model_symptoms()
+
+
+    # --------------------------------------
+    # Clean submitted symptoms
     # --------------------------------------
 
     cleaned_symptoms = [
@@ -150,13 +192,15 @@ def predict_disease(request: PredictionRequest):
         for symptom in request.symptoms
     ]
 
+
     # --------------------------------------
-    # Remove duplicate symptoms
+    # Remove duplicates
     # --------------------------------------
 
     cleaned_symptoms = list(
         dict.fromkeys(cleaned_symptoms)
     )
+
 
     # --------------------------------------
     # Separate valid and invalid symptoms
@@ -165,18 +209,18 @@ def predict_disease(request: PredictionRequest):
     valid_symptoms = [
         symptom
         for symptom in cleaned_symptoms
-        if symptom in symptoms
+        if symptom in model_symptoms
     ]
 
     invalid_symptoms = [
         symptom
         for symptom in cleaned_symptoms
-        if symptom not in symptoms
+        if symptom not in model_symptoms
     ]
 
+
     # --------------------------------------
-    # Make sure at least one valid symptom
-    # was provided
+    # Make sure valid symptoms exist
     # --------------------------------------
 
     if not valid_symptoms:
@@ -189,6 +233,29 @@ def predict_disease(request: PredictionRequest):
             }
         )
 
+
+    # --------------------------------------
+    # Minimum symptom requirement
+    # --------------------------------------
+
+    if len(valid_symptoms) < MIN_SYMPTOMS:
+
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": (
+                    f"Please provide at least "
+                    f"{MIN_SYMPTOMS} symptoms "
+                    "for a more meaningful prediction."
+                ),
+                "minimum_symptoms": MIN_SYMPTOMS,
+                "provided_symptoms": len(valid_symptoms),
+                "selected_symptoms": valid_symptoms,
+                "invalid_symptoms": invalid_symptoms
+            }
+        )
+
+
     # --------------------------------------
     # Create model input
     # --------------------------------------
@@ -196,45 +263,143 @@ def predict_disease(request: PredictionRequest):
     input_data = pd.DataFrame(
         0,
         index=[0],
-        columns=symptoms
+        columns=model_symptoms
     )
+
 
     # --------------------------------------
     # Activate selected symptoms
     # --------------------------------------
 
     for symptom in valid_symptoms:
-        input_data.loc[0, symptom] = 1
+
+        input_data.loc[
+            0,
+            symptom
+        ] = 1
+
 
     # --------------------------------------
     # Make prediction
     # --------------------------------------
 
-    prediction = model.predict(input_data)[0]
+    prediction = model.predict(
+        input_data
+    )[0]
+
 
     # --------------------------------------
-    # Calculate model confidence
+    # Get prediction probabilities
     # --------------------------------------
 
-    confidence = None
+    probabilities = model.predict_proba(
+        input_data
+    )[0]
 
-    if hasattr(model, "predict_proba"):
 
-        probabilities = model.predict_proba(input_data)[0]
+    # --------------------------------------
+    # Sort predictions by probability
+    # --------------------------------------
 
-        confidence = round(
-            float(max(probabilities)) * 100,
-            2
+    ranked_indices = probabilities.argsort()[::-1]
+
+
+    # --------------------------------------
+    # Get top 3 predictions
+    # --------------------------------------
+
+    top_predictions = []
+
+    for index in ranked_indices[:3]:
+
+        disease = model.classes_[index]
+
+        probability = float(
+            probabilities[index] * 100
         )
+
+        top_predictions.append(
+            {
+                "disease": disease,
+                "confidence": round(
+                    probability,
+                    2
+                )
+            }
+        )
+
+
+    # --------------------------------------
+    # Primary prediction confidence
+    # --------------------------------------
+
+    confidence = top_predictions[0][
+        "confidence"
+    ]
+
+
+    # --------------------------------------
+    # Determine confidence status
+    # --------------------------------------
+
+    is_confident = (
+        confidence >= CONFIDENCE_THRESHOLD
+    )
+
+
+    if is_confident:
+
+        prediction_status = "strong"
+
+        message = (
+            "The model identified a likely "
+            "condition based on the symptoms "
+            "provided."
+        )
+
+    else:
+
+        prediction_status = "uncertain"
+
+        message = (
+            "The model is uncertain based on "
+            "the symptoms provided. Additional "
+            "symptoms or professional medical "
+            "evaluation may be needed."
+        )
+
 
     # --------------------------------------
     # Return response
     # --------------------------------------
 
     return {
+
         "success": True,
+
         "predicted_disease": prediction,
+
         "confidence": confidence,
+
+        "prediction_status": prediction_status,
+
+        "message": message,
+
+        "top_predictions": top_predictions,
+
         "selected_symptoms": valid_symptoms,
-        "invalid_symptoms": invalid_symptoms
+
+        "invalid_symptoms": invalid_symptoms,
+
+        "minimum_symptoms": MIN_SYMPTOMS,
+
+        "confidence_threshold": CONFIDENCE_THRESHOLD,
+
+        "disclaimer": (
+            "This prediction is for informational "
+            "purposes only and is not a medical "
+            "diagnosis. Please consult a qualified "
+            "healthcare professional for proper "
+            "evaluation."
+        )
     }
